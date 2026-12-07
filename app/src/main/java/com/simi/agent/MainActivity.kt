@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         apiKeyInput = EditText(this).apply {
-            hint = "Gemini API Key (AIzaSy...)"
+            hint = "Gemini API Key (AQ... বা AIza...)"
             setHintTextColor(Color.parseColor("#64748B"))
             setTextColor(Color.WHITE)
             setText(prefs.getString("gemini_key", ""))
@@ -79,10 +79,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setPadding(14, 16, 14, 16)
         }
 
-        val models = arrayOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
+        val models = arrayOf("gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-4-hydrogen", "gemini-3.8-flash")
         modelSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, models)
-            val savedModel = prefs.getString("model", "gemini-3.8-flash") ?: "gemini-3.8-flash"
+            val savedModel = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
             val idx = models.indexOf(savedModel)
             setSelection(if (idx >= 0) idx else 0)
             setPadding(14, 16, 14, 16)
@@ -116,32 +116,31 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             executor.execute {
                 try {
                     val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Hi")))))
-                    val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$mdl:generateContent?key=$cleanKey").openConnection() as HttpURLConnection).apply {
+                    val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$mdl:generateContent").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("x-goog-api-key", cleanKey)
                         connectTimeout = 10000
                         readTimeout = 10000
                         doOutput = true
                         outputStream.write(body.toString().toByteArray())
                     }
                     val code = conn.responseCode
-                    val msg = if (code == 200) "✅ দারুণ! আপনার API Key ও মডেল ($mdl) ১০০% কাজ করছে!"
-                              else "❌ ত্রুটি ($code): " + (conn.errorStream?.bufferedReader()?.readText()?.take(120) ?: "Invalid Key")
+                    val msg = if (code == 200) "✅ দারুণ! আপনার API Key ও $mdl ১০০% কাজ করছে!"
+                              else "❌ ত্রুটি ($code): " + (conn.errorStream?.bufferedReader()?.readText()?.take(130) ?: "Error")
                     runOnUiThread {
                         statusText.text = msg
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                     }
                 } catch (e: Exception) {
-                    runOnUiThread {
-                        statusText.text = "❌ নেটওয়ার্ক সমস্যা: ${e.message}"
-                    }
+                    runOnUiThread { statusText.text = "❌ নেটওয়ার্ক সমস্যা: ${e.message}" }
                 }
             }
         }
 
         val testVoiceBtn = makeBtn("🔊 বাংলা মেয়েলি কণ্ঠ টেস্ট করুন", "#111827", "#F6C453") {
             applyFemaleBanglaVoice()
-            testTts?.speak("হ্যালো! আমি সিমি। এখন আমি এক সেকেন্ডেই আপনার সব কথা বুঝে কাজ করে দেব।", TextToSpeech.QUEUE_FLUSH, null, "test")
+            testTts?.speak("হ্যালো! আমি সিমি। এখন আমি সাথে সাথেই আপনার সব প্রশ্নের উত্তর ও ফোনের কাজ করে দেব।", TextToSpeech.QUEUE_FLUSH, null, "test")
         }
 
         val micPermBtn = makeBtn("১. মাইক্রোফোন অনুমতি দিন", "#101827", "#2DD4BF") {
@@ -207,7 +206,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } ?: voices.firstOrNull()
         if (female != null) testTts?.voice = female
         testTts?.setPitch(1.14f)
-        testTts?.setSpeechRate(1.04f)
+        testTts?.setSpeechRate(1.06f)
     }
 
     override fun onResume() {
