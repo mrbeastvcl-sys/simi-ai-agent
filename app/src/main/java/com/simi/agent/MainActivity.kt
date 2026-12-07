@@ -16,7 +16,12 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.*
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
@@ -25,6 +30,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var langSpinner: Spinner
     private lateinit var modelSpinner: Spinner
     private var testTts: TextToSpeech? = null
+    private val executor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,12 +44,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(46, 70, 46, 60)
+            setPadding(46, 65, 46, 60)
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
         val title = TextView(this).apply {
-            text = "✦ SIMI UNIVERSAL AI"
+            text = "✦ SIMI TURBO AI"
             textSize = 23f
             setTextColor(Color.parseColor("#F6C453"))
             setPadding(0, 0, 0, 10)
@@ -52,7 +58,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         statusText = TextView(this).apply {
             textSize = 13.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, 28)
+            setPadding(0, 0, 0, 24)
             gravity = Gravity.CENTER
         }
 
@@ -73,10 +79,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             setPadding(14, 16, 14, 16)
         }
 
-        val models = arrayOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash")
+        val models = arrayOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite")
         modelSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, models)
-            val savedModel = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+            val savedModel = prefs.getString("model", "gemini-3.8-flash") ?: "gemini-3.8-flash"
             val idx = models.indexOf(savedModel)
             setSelection(if (idx >= 0) idx else 0)
             setPadding(14, 16, 14, 16)
@@ -88,17 +94,54 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 2 -> "ar-SA"
                 else -> "bn-BD"
             }
+            val cleanKey = apiKeyInput.text.toString().replace(Regex("\\s+"), "")
+            apiKeyInput.setText(cleanKey)
             prefs.edit()
-                .putString("gemini_key", apiKeyInput.text.toString().trim())
+                .putString("gemini_key", cleanKey)
                 .putString("lang", code)
                 .putString("model", models[modelSpinner.selectedItemPosition])
                 .apply()
             Toast.makeText(this, "সেভ হয়েছে!", Toast.LENGTH_SHORT).show()
         }
 
+        val testApiBtn = makeBtn("🧪 API Key ঠিক আছে কি না টেস্ট করুন", "#0F172A", "#38BDF8") {
+            val cleanKey = apiKeyInput.text.toString().replace(Regex("\\s+"), "")
+            val mdl = models[modelSpinner.selectedItemPosition]
+            if (cleanKey.isBlank()) {
+                Toast.makeText(this, "আগে বক্সে API Key বসান!", Toast.LENGTH_SHORT).show()
+                return@makeBtn
+            }
+            prefs.edit().putString("gemini_key", cleanKey).putString("model", mdl).apply()
+            statusText.text = "API টেস্ট হচ্ছে..."
+            executor.execute {
+                try {
+                    val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", "Hi")))))
+                    val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$mdl:generateContent?key=$cleanKey").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        setRequestProperty("Content-Type", "application/json")
+                        connectTimeout = 10000
+                        readTimeout = 10000
+                        doOutput = true
+                        outputStream.write(body.toString().toByteArray())
+                    }
+                    val code = conn.responseCode
+                    val msg = if (code == 200) "✅ দারুণ! আপনার API Key ও মডেল ($mdl) ১০০% কাজ করছে!"
+                              else "❌ ত্রুটি ($code): " + (conn.errorStream?.bufferedReader()?.readText()?.take(120) ?: "Invalid Key")
+                    runOnUiThread {
+                        statusText.text = msg
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        statusText.text = "❌ নেটওয়ার্ক সমস্যা: ${e.message}"
+                    }
+                }
+            }
+        }
+
         val testVoiceBtn = makeBtn("🔊 বাংলা মেয়েলি কণ্ঠ টেস্ট করুন", "#111827", "#F6C453") {
             applyFemaleBanglaVoice()
-            testTts?.speak("হ্যালো! আমি সিমি। ফোনের সব অ্যাপ চালানো থেকে শুরু করে যেকোনো খবর বা প্রশ্নের উত্তর আমি দেব।", TextToSpeech.QUEUE_FLUSH, null, "test")
+            testTts?.speak("হ্যালো! আমি সিমি। এখন আমি এক সেকেন্ডেই আপনার সব কথা বুঝে কাজ করে দেব।", TextToSpeech.QUEUE_FLUSH, null, "test")
         }
 
         val micPermBtn = makeBtn("১. মাইক্রোফোন অনুমতি দিন", "#101827", "#2DD4BF") {
@@ -119,7 +162,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        val startBtn = makeBtn("🚀 SIMI অটো-ভয়েস বাবল চালু করুন", "#F6C453", "#07080C") {
+        val startBtn = makeBtn("🚀 SIMI ফাস্ট ভয়েস বাবল চালু করুন", "#F6C453", "#07080C") {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 Toast.makeText(this, "আগে মাইক্রোফোন অনুমতি দিন!", Toast.LENGTH_SHORT).show()
                 return@makeBtn
@@ -138,9 +181,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             stopService(Intent(this, SimiFloatingService::class.java))
         }
 
-        listOf(title, statusText, apiKeyInput, langSpinner, modelSpinner, saveBtn, testVoiceBtn, micPermBtn, overlayPermBtn, accPermBtn, startBtn, stopBtn).forEach {
+        listOf(title, statusText, apiKeyInput, langSpinner, modelSpinner, saveBtn, testApiBtn, testVoiceBtn, micPermBtn, overlayPermBtn, accPermBtn, startBtn, stopBtn).forEach {
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(0, 12, 0, 12)
+            lp.setMargins(0, 11, 0, 11)
             layout.addView(it, lp)
         }
 
@@ -164,7 +207,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } ?: voices.firstOrNull()
         if (female != null) testTts?.voice = female
         testTts?.setPitch(1.14f)
-        testTts?.setSpeechRate(0.95f)
+        testTts?.setSpeechRate(1.04f)
     }
 
     override fun onResume() {
@@ -187,7 +230,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             textSize = 14f
             isAllCaps = false
             background = makeCardBg(bgHex, "#334155")
-            setPadding(24, 26, 24, 26)
+            setPadding(24, 24, 24, 24)
             setOnClickListener { onClick() }
         }
     }
