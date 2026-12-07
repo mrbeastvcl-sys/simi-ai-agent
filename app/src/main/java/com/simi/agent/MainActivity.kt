@@ -10,22 +10,27 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import java.util.*
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private lateinit var statusText: TextView
     private lateinit var apiKeyInput: EditText
     private lateinit var langSpinner: Spinner
+    private lateinit var modelSpinner: Spinner
+    private var testTts: TextToSpeech? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val prefs = getSharedPreferences("simi_prefs", Context.MODE_PRIVATE)
+        testTts = TextToSpeech(this, this)
 
         val root = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#07080C"))
@@ -33,21 +38,21 @@ class MainActivity : AppCompatActivity() {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 80, 48, 60)
+            setPadding(46, 70, 46, 60)
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
         val title = TextView(this).apply {
-            text = "✦ SIMI AI AGENT"
-            textSize = 26f
+            text = "✦ SIMI UNIVERSAL AI"
+            textSize = 23f
             setTextColor(Color.parseColor("#F6C453"))
-            setPadding(0, 0, 0, 12)
+            setPadding(0, 0, 0, 10)
         }
 
         statusText = TextView(this).apply {
-            textSize = 14f
+            textSize = 13.5f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, 36)
+            setPadding(0, 0, 0, 28)
             gravity = Gravity.CENTER
         }
 
@@ -57,7 +62,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             setText(prefs.getString("gemini_key", ""))
             background = makeCardBg("#10131B", "#F6C453")
-            setPadding(36, 30, 36, 30)
+            setPadding(34, 28, 34, 28)
         }
 
         val langs = arrayOf("bn-BD (বাংলা)", "en-US (English)", "ar-SA (العربية)")
@@ -65,10 +70,19 @@ class MainActivity : AppCompatActivity() {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, langs)
             val savedLang = prefs.getString("lang", "bn-BD") ?: "bn-BD"
             setSelection(if (savedLang.startsWith("en")) 1 else if (savedLang.startsWith("ar")) 2 else 0)
-            setPadding(16, 20, 16, 20)
+            setPadding(14, 16, 14, 16)
         }
 
-        val saveBtn = makeBtn("💾 API Key ও ভাষা সেভ করুন", "#1E293B", "#F8FAFC") {
+        val models = arrayOf("gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash")
+        modelSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, models)
+            val savedModel = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+            val idx = models.indexOf(savedModel)
+            setSelection(if (idx >= 0) idx else 0)
+            setPadding(14, 16, 14, 16)
+        }
+
+        val saveBtn = makeBtn("💾 API Key, ভাষা ও মডেল সেভ করুন", "#1E293B", "#F8FAFC") {
             val code = when (langSpinner.selectedItemPosition) {
                 1 -> "en-US"
                 2 -> "ar-SA"
@@ -77,8 +91,14 @@ class MainActivity : AppCompatActivity() {
             prefs.edit()
                 .putString("gemini_key", apiKeyInput.text.toString().trim())
                 .putString("lang", code)
+                .putString("model", models[modelSpinner.selectedItemPosition])
                 .apply()
             Toast.makeText(this, "সেভ হয়েছে!", Toast.LENGTH_SHORT).show()
+        }
+
+        val testVoiceBtn = makeBtn("🔊 বাংলা মেয়েলি কণ্ঠ টেস্ট করুন", "#111827", "#F6C453") {
+            applyFemaleBanglaVoice()
+            testTts?.speak("হ্যালো! আমি সিমি। ফোনের সব অ্যাপ চালানো থেকে শুরু করে যেকোনো খবর বা প্রশ্নের উত্তর আমি দেব।", TextToSpeech.QUEUE_FLUSH, null, "test")
         }
 
         val micPermBtn = makeBtn("১. মাইক্রোফোন অনুমতি দিন", "#101827", "#2DD4BF") {
@@ -91,31 +111,26 @@ class MainActivity : AppCompatActivity() {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             } else {
-                Toast.makeText(this, "Overlay ইতিমধ্যেই চালু আছে!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Overlay চালু আছে!", Toast.LENGTH_SHORT).show()
             }
         }
 
         val accPermBtn = makeBtn("৩. SIMI Screen Control অন করুন", "#101827", "#FB7185") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Toast.makeText(this, "লিস্ট থেকে 'SIMI Screen Control' অন করুন", Toast.LENGTH_LONG).show()
         }
 
-        val startBtn = makeBtn("🚀 SIMI ভাসমান বাবল চালু করুন", "#F6C453", "#07080C") {
+        val startBtn = makeBtn("🚀 SIMI অটো-ভয়েস বাবল চালু করুন", "#F6C453", "#07080C") {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, "আগে ১ নম্বর মাইক্রোফোন অনুমতি দিন!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "আগে মাইক্রোফোন অনুমতি দিন!", Toast.LENGTH_SHORT).show()
                 return@makeBtn
             }
             if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "আগে ২ নম্বর Overlay অনুমতি দিন!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "আগে Overlay অনুমতি দিন!", Toast.LENGTH_SHORT).show()
                 return@makeBtn
             }
             val intent = Intent(this, SimiFloatingService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
-            Toast.makeText(this, "SIMI বাবল চালু হয়েছে! এখন যেকোনো অ্যাপে যান।", Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+            Toast.makeText(this, "SIMI চালু হয়েছে! বাবলে ট্যাপ করে কথা বলুন।", Toast.LENGTH_LONG).show()
             moveTaskToBack(true)
         }
 
@@ -123,14 +138,33 @@ class MainActivity : AppCompatActivity() {
             stopService(Intent(this, SimiFloatingService::class.java))
         }
 
-        listOf(title, statusText, apiKeyInput, langSpinner, saveBtn, micPermBtn, overlayPermBtn, accPermBtn, startBtn, stopBtn).forEach {
+        listOf(title, statusText, apiKeyInput, langSpinner, modelSpinner, saveBtn, testVoiceBtn, micPermBtn, overlayPermBtn, accPermBtn, startBtn, stopBtn).forEach {
             val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.setMargins(0, 14, 0, 14)
+            lp.setMargins(0, 12, 0, 12)
             layout.addView(it, lp)
         }
 
         root.addView(layout)
         setContentView(root)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) applyFemaleBanglaVoice()
+    }
+
+    private fun applyFemaleBanglaVoice() {
+        testTts?.language = Locale.forLanguageTag("bn-BD")
+        val voices = testTts?.voices?.filter { it.locale.language == "bn" } ?: emptyList()
+        val female = voices.firstOrNull { v ->
+            val n = v.name.lowercase()
+            (n.contains("female") || n.contains("ban") || n.contains("bnf") || n.contains("sfg") || n.contains("tpf")) && !n.contains("-male")
+        } ?: voices.firstOrNull { v ->
+            val n = v.name.lowercase()
+            !n.contains("male") && !n.contains("bdb") && !n.contains("bng")
+        } ?: voices.firstOrNull()
+        if (female != null) testTts?.voice = female
+        testTts?.setPitch(1.14f)
+        testTts?.setSpeechRate(0.95f)
     }
 
     override fun onResume() {
@@ -141,6 +175,11 @@ class MainActivity : AppCompatActivity() {
         statusText.text = "Mic: ${if (mic) "✅" else "❌"}  |  Overlay: ${if (overlay) "✅" else "❌"}  |  Control: ${if (acc) "✅" else "❌"}"
     }
 
+    override fun onDestroy() {
+        testTts?.shutdown()
+        super.onDestroy()
+    }
+
     private fun makeBtn(label: String, bgHex: String, txtHex: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
@@ -148,7 +187,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             isAllCaps = false
             background = makeCardBg(bgHex, "#334155")
-            setPadding(24, 28, 24, 28)
+            setPadding(24, 26, 24, 26)
             setOnClickListener { onClick() }
         }
     }
@@ -157,7 +196,7 @@ class MainActivity : AppCompatActivity() {
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
             setStroke(2, Color.parseColor(strokeHex))
-            cornerRadius = 28f
+            cornerRadius = 26f
         }
     }
 }
