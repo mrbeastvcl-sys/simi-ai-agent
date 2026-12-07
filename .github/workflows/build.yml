@@ -1,0 +1,32 @@
+name: Build SIMI APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle 8.10
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug
+
+      - name: Upload SIMI APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SIMI-AI-Agent-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
