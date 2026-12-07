@@ -24,7 +24,6 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
 
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: TextView
-    private lateinit var answerCard: TextView
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -32,6 +31,8 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
 
     private var isAutoModeActive = false
     private var isTtsSpeaking = false
+    private var isProcessingCommand = false
+    private var lastPartialText = ""
     private val chatHistory = mutableListOf<JSONObject>()
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -40,8 +41,8 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
         super.onCreate()
         createNotifChannel()
         val notif = Notification.Builder(this, "simi_channel")
-            .setContentTitle("SIMI Universal AI প্রস্তুত")
-            .setContentText("বাবলে ট্যাপ করলে অটো শুনতে থাকবে")
+            .setContentTitle("SIMI Turbo AI প্রস্তুত")
+            .setContentText("বাবলে ট্যাপ করলে দ্রুত শুনবে ও কাজ করবে")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .build()
 
@@ -52,7 +53,7 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
         }
 
         tts = TextToSpeech(this, this)
-        setupFloatingUI()
+        setupFloatingBubble()
     }
 
     override fun onInit(status: Int) {
@@ -68,13 +69,13 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
 
                 override fun onDone(utteranceId: String?) {
                     isTtsSpeaking = false
-                    scheduleNextListenIfAuto()
+                    scheduleNextListenIfAuto(150L)
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     isTtsSpeaking = false
-                    scheduleNextListenIfAuto()
+                    scheduleNextListenIfAuto(150L)
                 }
             })
         }
@@ -96,10 +97,10 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
 
         if (female != null) tts?.voice = female
         tts?.setPitch(1.14f)
-        tts?.setSpeechRate(0.95f)
+        tts?.setSpeechRate(1.06f)
     }
 
-    private fun setupFloatingUI() {
+    private fun setupFloatingBubble() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         bubbleView = TextView(this).apply {
@@ -113,11 +114,11 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
                 setColor(Color.parseColor("#F6C453"))
                 setStroke(5, Color.parseColor("#2DD4BF"))
             }
-            width = 148
-            height = 148
+            width = 142
+            height = 142
         }
 
-        val bubbleParams = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -133,14 +134,14 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
         bubbleView.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initX = bubbleParams.x; initY = bubbleParams.y
+                    initX = params.x; initY = params.y
                     touchX = event.rawX; touchY = event.rawY
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    bubbleParams.x = initX + (event.rawX - touchX).toInt()
-                    bubbleParams.y = initY + (event.rawY - touchY).toInt()
-                    windowManager.updateViewLayout(bubbleView, bubbleParams)
+                    params.x = initX + (event.rawX - touchX).toInt()
+                    params.y = initY + (event.rawY - touchY).toInt()
+                    windowManager.updateViewLayout(bubbleView, params)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -151,66 +152,34 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
                 else -> false
             }
         }
-        windowManager.addView(bubbleView, bubbleParams)
-
-        // খবর বা উত্তর দেখানোর ভাসমান গ্লাস কার্ড (ট্যাপ করলে হাইড হবে)
-        answerCard = TextView(this).apply {
-            visibility = View.GONE
-            textSize = 13.5f
-            setTextColor(Color.parseColor("#F8FAFC"))
-            setPadding(34, 24, 34, 24)
-            maxWidth = (resources.displayMetrics.widthPixels * 0.85).toInt()
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#E60B101B"))
-                setStroke(2, Color.parseColor("#F6C453"))
-                cornerRadius = 32f
-            }
-            setOnClickListener { visibility = View.GONE }
-        }
-
-        val cardParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 140
-        }
-        windowManager.addView(answerCard, cardParams)
-    }
-
-    private fun showAnswerPopup(text: String) {
-        mainHandler.post {
-            answerCard.text = "✦ $text\n(বন্ধ করতে ট্যাপ করুন)"
-            answerCard.visibility = View.VISIBLE
-        }
+        windowManager.addView(bubbleView, params)
     }
 
     private fun toggleAutoListen() {
         isAutoModeActive = !isAutoModeActive
         if (isAutoModeActive) {
-            speakOut("আমি শুনছি, বলুন।")
+            isTtsSpeaking = false
+            isProcessingCommand = false
+            startListening()
         } else {
             mainHandler.removeCallbacksAndMessages(null)
             isTtsSpeaking = false
+            isProcessingCommand = false
             tts?.stop()
             speechRecognizer?.destroy()
             speechRecognizer = null
-            answerCard.visibility = View.GONE
             setBubbleColor("#F6C453", "SIMI")
         }
     }
 
-    private fun scheduleNextListenIfAuto() {
+    private fun scheduleNextListenIfAuto(delayMs: Long = 180L) {
         if (!isAutoModeActive) {
             setBubbleColor("#F6C453", "SIMI")
             return
         }
         mainHandler.postDelayed({
-            if (isAutoModeActive && !isTtsSpeaking) startListening()
-        }, 420)
+            if (isAutoModeActive && !isTtsSpeaking && !isProcessingCommand) startListening()
+        }, delayMs)
     }
 
     private fun setBubbleColor(bg: String, label: String) {
@@ -220,228 +189,321 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun startListening() {
-        if (!isAutoModeActive || isTtsSpeaking) return
-        mainHandler.post {
-            speechRecognizer?.destroy()
+    private fun ensureRecognizer(): SpeechRecognizer {
+        if (speechRecognizer == null) {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-            val lang = getSharedPreferences("simi_prefs", Context.MODE_PRIVATE).getString("lang", "bn-BD") ?: "bn-BD"
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-            }
-
             speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(p: Bundle?) { setBubbleColor("#2DD4BF", "শুনছি") }
+                override fun onReadyForSpeech(p: Bundle?) {
+                    lastPartialText = ""
+                    setBubbleColor("#2DD4BF", "শুনছি")
+                }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(b: ByteArray?) {}
-                override fun onEndOfSpeech() { setBubbleColor("#FB7185", "ভাবছি") }
+                override fun onEndOfSpeech() { setBubbleColor("#FB7185", "...") }
+
+                override fun onPartialResults(partial: Bundle?) {
+                    val txt = partial?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                    if (!txt.isNullOrBlank()) lastPartialText = txt.trim()
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+                    val finalCmd = if (!text.isNullOrBlank()) text else lastPartialText
+                    lastPartialText = ""
+                    if (finalCmd.isNotBlank()) {
+                        processVoiceCommand(finalCmd)
+                    } else {
+                        scheduleNextListenIfAuto(180L)
+                    }
+                }
+
                 override fun onError(err: Int) {
                     if (err == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         isAutoModeActive = false
                         setBubbleColor("#F6C453", "SIMI")
-                    } else if (isAutoModeActive && !isTtsSpeaking) {
-                        mainHandler.postDelayed({ startListening() }, 550)
-                    } else {
+                        return
+                    }
+                    // যদি সামান্য কথা ধরে ফেলে তারপর টাইমআউট হয়, তবুও কাজ করবে!
+                    if ((err == SpeechRecognizer.ERROR_NO_MATCH || err == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && lastPartialText.length >= 2) {
+                        val fallbackCmd = lastPartialText
+                        lastPartialText = ""
+                        processVoiceCommand(fallbackCmd)
+                        return
+                    }
+                    if (err == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || err == SpeechRecognizer.ERROR_CLIENT) {
+                        speechRecognizer?.destroy()
+                        speechRecognizer = null
+                    }
+                    if (isAutoModeActive && !isTtsSpeaking && !isProcessingCommand) {
+                        scheduleNextListenIfAuto(220L)
+                    } else if (!isAutoModeActive) {
                         setBubbleColor("#F6C453", "SIMI")
                     }
                 }
-                override fun onResults(results: Bundle?) {
-                    val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    if (!text.isNullOrBlank()) processVoiceCommand(text) else scheduleNextListenIfAuto()
-                }
-                override fun onPartialResults(p: Bundle?) {}
                 override fun onEvent(t: Int, p: Bundle?) {}
             })
-            speechRecognizer?.startListening(intent)
+        }
+        return speechRecognizer!!
+    }
+
+    private fun startListening() {
+        if (!isAutoModeActive || isTtsSpeaking || isProcessingCommand) return
+        mainHandler.post {
+            try {
+                val rec = ensureRecognizer()
+                val lang = getSharedPreferences("simi_prefs", Context.MODE_PRIVATE).getString("lang", "bn-BD") ?: "bn-BD"
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    // কথা শেষ করার সাথে সাথেই দ্রুত রেসপন্স পাওয়ার জন্য টাইমআউট কমানো
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 650L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+                }
+                rec.startListening(intent)
+            } catch (e: Exception) {
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+                scheduleNextListenIfAuto(300L)
+            }
         }
     }
 
     private fun processVoiceCommand(userText: String) {
+        isProcessingCommand = true
         val lower = userText.lowercase()
         if (lower.contains("সিমি বন্ধ হও") || lower.contains("তুমি চুপ করো") || lower.contains("stop listening")) {
             isAutoModeActive = false
-            speakOut("ঠিক আছে, আমাকে চাইলে আবার ট্যাপ করবেন।")
+            isProcessingCommand = false
+            speakOut("ঠিক আছে, বিদায়।")
+            return
+        }
+
+        val acc = SimiAccessibilityService.instance
+
+        // ১) তাৎক্ষণিক ফাস্ট-পাথ কমান্ড (ইন্টারনেট ছাড়াই ০.০৩ সেকেন্ডে কাজ করবে!)
+        if (tryFastLocalAction(userText, acc)) {
+            isProcessingCommand = false
             return
         }
 
         val prefs = getSharedPreferences("simi_prefs", Context.MODE_PRIVATE)
-        val key = prefs.getString("gemini_key", "") ?: ""
-        val model = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
-        val acc = SimiAccessibilityService.instance
-        val screenInfo = acc?.readInteractiveScreen() ?: "Accessibility Off"
-        val installedApps = acc?.getInstalledAppsList() ?: ""
+        val key = (prefs.getString("gemini_key", "") ?: "").replace(Regex("\\s+"), "")
+        val model = prefs.getString("model", "gemini-3.8-flash") ?: "gemini-3.8-flash"
 
         if (key.isBlank()) {
-            handleOfflineCommands(userText, acc, noKeyWarning = true)
+            isProcessingCommand = false
+            speakOut("অ্যাপের ভেতর গিয়ে আপনার জেমিনি এপিআই কী সেভ করুন।")
             return
         }
+
+        // ২) প্রশ্ন নাকি অ্যাপ কন্ট্রোল—তা দ্রুত আলাদা করা
+        val isInfoQuestion = Regex("(কী|কিভাবে|কীভাবে|কে |কেন|কত|কখন|কোথায়|খবর|নিউজ|আবহাওয়া|খেলা|স্কোর|রেট|দাম|ব্যাখ্যা|ইতিহাস|what|who|why|how|when|where|news|weather|score|price|tell me|\\?)").containsMatchIn(lower)
+
+        if (isInfoQuestion) {
+            executor.execute {
+                runLiveGroundedAnswer(userText, key, model)
+            }
+            return
+        }
+
+        val screenInfo = acc?.readInteractiveScreen() ?: "No screen"
+        val installedApps = acc?.getInstalledAppsList() ?: ""
 
         executor.execute {
             try {
                 val sysPrompt = """
-                    You are SIMI (সিমি), a smart female AI phone agent & assistant.
-                    Installed apps on user's phone: [$installedApps]
-                    Current screen UI: $screenInfo
-
-                    Decide what to do:
-                    1) If the user wants to control ANY phone app, open an app, click any [BTN:...], type into any [BOX:...], scroll, go back/home, control media/volume, search YouTube, or dial a call:
-                       Return JSON with "actions" array. You can chain multiple steps using "delayMs".
-                    2) If the user asks about TODAY'S NEWS, WEATHER, LIVE SCORES, CURRENT PRICES, or ANY factual/difficult question needing live web search or detailed Gemini knowledge:
-                       Return ONLY action type "web_answer" with the search/question in "value", and keep "reply" empty "".
-                    3) For casual chat/greetings, answer warmly and briefly in the user's language (Bangla/English/Arabic) with empty actions [].
-
-                    Return ONLY valid JSON:
+                    You are SIMI (সিমি), a super-fast female Android phone agent.
+                    Installed apps: [$installedApps]
+                    Current screen: $screenInfo
+                    Reply very briefly (3-6 words) in the user's language and return ONLY JSON:
                     {
-                      "reply": "string (brief friendly response)",
+                      "reply": "string",
                       "actions": [
                         {
                           "type": "open_app | youtube_search | click_text | play_first_video | type_text | type_and_click | open_url | dial_call | media_control | scroll | global | web_answer",
                           "value": "string",
-                          "target": "optional button text for type_and_click (e.g. Send|Post|Search)",
+                          "target": "optional button text",
                           "delayMs": 0
                         }
                       ]
                     }
                 """.trimIndent()
 
-                chatHistory.add(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText))))
-                if (chatHistory.size > 6) chatHistory.removeAt(0)
+                val tempHistory = chatHistory.toMutableList()
+                val userMsgObj = JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))
+                tempHistory.add(userMsgObj)
 
-                val bodyJson = JSONObject().apply {
-                    put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt))))
-                    put("contents", JSONArray(chatHistory))
-                    put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+                val rawOut = callGeminiWithFallback(key, model, sysPrompt, tempHistory, useJson = true, useSearch = false)
+                val cmdJson = JSONObject(rawOut)
+                val reply = cmdJson.optString("reply", "")
+                val actions = cmdJson.optJSONArray("actions") ?: JSONArray()
+
+                for (i in 0 until actions.length()) {
+                    if (actions.getJSONObject(i).optString("type") == "web_answer") {
+                        runLiveGroundedAnswer(userText, key, model)
+                        return@execute
+                    }
                 }
 
-                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
+                // সফল হলেই কেবল চ্যাট হিস্টোরিতে যোগ হবে
+                chatHistory.add(userMsgObj)
+                chatHistory.add(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", rawOut))))
+                while (chatHistory.size > 6) chatHistory.removeAt(0)
+
+                mainHandler.post {
+                    isProcessingCommand = false
+                    for (i in 0 until actions.length()) {
+                        val act = actions.getJSONObject(i)
+                        val delay = act.optLong("delayMs", i * 700L)
+                        mainHandler.postDelayed({
+                            executeAction(
+                                act.optString("type", ""),
+                                act.optString("value", ""),
+                                act.optString("target", "Send|Post|Search|পাঠান|পোস্ট"),
+                                acc
+                            )
+                        }, delay)
+                    }
+                    if (reply.isNotBlank()) speakOut(reply) else scheduleNextListenIfAuto(180L)
+                }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    isProcessingCommand = false
+                    val msg = e.message ?: ""
+                    if (msg.contains("400") || msg.contains("403") || msg.contains("API_KEY")) {
+                        speakOut("এপিআই কী সঠিক নয়, অ্যাপে গিয়ে টেস্ট বাটন চাপুন।")
+                    } else if (msg.contains("429")) {
+                        speakOut("এপিআই লিমিট শেষ, একটু পর চেষ্টা করুন।")
+                    } else {
+                        speakOut("নেটওয়ার্ক ধীর, আবার বলুন।")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun runLiveGroundedAnswer(userText: String, key: String, model: String) {
+        try {
+            setBubbleColor("#A855F7", "খুঁজছি")
+            val sysPrompt = "You are SIMI (সিমি), a smart female AI voice assistant. Answer accurately using Google Search if needed. Reply concisely in 1-3 short spoken sentences in the user's language (Bangla, English, or Arabic). Plain text only, no symbols."
+            val tempHistory = chatHistory.toMutableList()
+            val userMsgObj = JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userText)))
+            tempHistory.add(userMsgObj)
+
+            val answer = callGeminiWithFallback(key, model, sysPrompt, tempHistory, useJson = false, useSearch = true)
+                .replace("*", "").replace("#", "").trim()
+
+            chatHistory.add(userMsgObj)
+            chatHistory.add(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", answer))))
+            while (chatHistory.size > 6) chatHistory.removeAt(0)
+
+            mainHandler.post {
+                isProcessingCommand = false
+                speakOut(answer.ifEmpty { "দুঃখিত, উত্তরটি খুঁজে পাইনি।" })
+            }
+        } catch (e: Exception) {
+            mainHandler.post {
+                isProcessingCommand = false
+                val msg = e.message ?: ""
+                if (msg.contains("400") || msg.contains("403")) {
+                    speakOut("আপনার এপিআই কী ভুল আছে, অ্যাপে গিয়ে টেস্ট করুন।")
+                } else {
+                    speakOut("উত্তর আনতে পারিনি, ইন্টারনেট দেখুন।")
+                }
+            }
+        }
+    }
+
+    // thought:true অংশ বাদ দিয়ে এবং দরকার হলে ব্যাকআপ মডেলে অটো-সুইচ করে উত্তর আনা
+    private fun callGeminiWithFallback(
+        key: String,
+        preferredModel: String,
+        sysPrompt: String,
+        contentsList: List<JSONObject>,
+        useJson: Boolean,
+        useSearch: Boolean
+    ): String {
+        val candidates = listOf(preferredModel, "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite").distinct()
+        var lastErr = "Unknown error"
+
+        for (mdl in candidates) {
+            try {
+                val bodyJson = JSONObject().apply {
+                    put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt))))
+                    put("contents", JSONArray(contentsList))
+                    val genCfg = JSONObject()
+                    if (useJson) genCfg.put("responseMimeType", "application/json")
+                    genCfg.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+                    put("generationConfig", genCfg)
+                    if (useSearch) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
+
+                val conn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$mdl:generateContent?key=$key").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
-                    connectTimeout = 12000
+                    connectTimeout = 10000
                     readTimeout = 15000
                     doOutput = true
                     outputStream.write(bodyJson.toString().toByteArray())
                 }
 
-                if (conn.responseCode >= 400) {
-                    mainHandler.post { handleOfflineCommands(userText, acc, apiError = "HTTP ${conn.responseCode}") }
-                    return@execute
+                val code = conn.responseCode
+                if (code >= 400) {
+                    val err = conn.errorStream?.bufferedReader()?.readText() ?: ""
+                    lastErr = "HTTP $code: $err"
+                    if (code == 400 && err.contains("API_KEY_INVALID", true)) throw RuntimeException(lastErr)
+                    if (code == 403) throw RuntimeException(lastErr)
+                    continue // 404 বা অন্য মডেল সমস্যা হলে পরের মডেলে চেষ্টা করবে
                 }
 
                 val resp = conn.inputStream.bufferedReader().readText()
-                val rawOut = JSONObject(resp)
-                    .getJSONArray("candidates").getJSONObject(0)
-                    .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
-                    .getString("text")
+                val parts = JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts")
 
-                val cmdJson = JSONObject(rawOut)
-                val reply = cmdJson.optString("reply", "")
-                val actions = cmdJson.optJSONArray("actions") ?: JSONArray()
-
-                // যদি লাইভ নিউজ বা কঠিন প্রশ্ন হয় -> Google Search Grounding চালাবে!
-                for (i in 0 until actions.length()) {
-                    val act = actions.getJSONObject(i)
-                    if (act.optString("type") == "web_answer") {
-                        val query = act.optString("value", userText)
-                        runLiveGroundedAnswer(userText, query, key, model)
-                        return@execute
+                val sb = StringBuilder()
+                for (i in 0 until parts.length()) {
+                    val p = parts.getJSONObject(i)
+                    if (!p.optBoolean("thought", false) && p.has("text")) {
+                        sb.append(p.getString("text"))
                     }
                 }
-
-                chatHistory.add(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", rawOut))))
-
-                mainHandler.post {
-                    for (i in 0 until actions.length()) {
-                        val act = actions.getJSONObject(i)
-                        val type = act.optString("type", "")
-                        val value = act.optString("value", "")
-                        val target = act.optString("target", "Send|Post|Search|পাঠান|পোস্ট")
-                        val delay = act.optLong("delayMs", i * 800L)
-                        mainHandler.postDelayed({ executeAction(type, value, target, acc) }, delay)
-                    }
-                    if (reply.isNotBlank()) {
-                        showAnswerPopup(reply)
-                        speakOut(reply)
-                    } else {
-                        scheduleNextListenIfAuto()
-                    }
-                }
+                val result = sb.toString().trim()
+                if (result.isNotEmpty()) return result
             } catch (e: Exception) {
-                mainHandler.post { handleOfflineCommands(userText, acc, apiError = e.message) }
+                lastErr = e.message ?: "Error"
+                if (lastErr.contains("API_KEY_INVALID", true) || lastErr.contains("403")) throw e
             }
         }
+        throw RuntimeException(lastErr)
     }
 
-    // লাইভ খবর, তথ্য ও যেকোনো প্রশ্নের জন্য Google Search Grounding সহ Gemini কল
-    private fun runLiveGroundedAnswer(userText: String, query: String, key: String, model: String) {
-        try {
-            setBubbleColor("#A855F7", "খুঁজছি")
-            val sysPrompt = "You are SIMI (সিমি), a smart, accurate female AI assistant. Answer the user's question accurately using live Google Search when needed. Reply clearly and concisely (2-4 sentences) in the user's language (Bangla, English, or Arabic). Do NOT use markdown stars or formatting."
-            val bodyJson = JSONObject().apply {
-                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", sysPrompt))))
-                put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "$userText (Query: $query)")))))
-                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+    // প্রশ্ন না হলে সরাসরি ফোনে তাৎক্ষণিক কাজ করে ফেলা (<0.03 সেকেন্ডে)
+    private fun tryFastLocalAction(text: String, acc: SimiAccessibilityService?): Boolean {
+        val t = text.lowercase().trim()
+        val isQuestion = Regex("(কী|কিভাবে|কীভাবে|কে |কেন|কত|কখন|কোথায়|খবর|নিউজ|what|who|why|how|when|where|news|\\?)").containsMatchIn(t)
+        if (isQuestion) return false
+
+        return when {
+            t.contains("নিচে") || t.contains("scroll down") -> { acc?.scrollScreen("down"); speakOut("হয়েছে"); true }
+            t.contains("উপরে") || t.contains("scroll up") -> { acc?.scrollScreen("up"); speakOut("হয়েছে"); true }
+            t.contains("ভলিউম বাড়াও") || t.contains("আওয়াজ বাড়াও") || t.contains("volume up") -> { acc?.controlMedia("volume_up"); speakOut("বাড়াচ্ছি"); true }
+            t.contains("ভলিউম কমাও") || t.contains("আওয়াজ কমাও") || t.contains("volume down") -> { acc?.controlMedia("volume_down"); speakOut("কমাচ্ছি"); true }
+            t.contains("বন্ধ করো") || t.contains("থামাও") || t.contains("pause") || t.contains("stop") -> { acc?.controlMedia("pause"); speakOut("বন্ধ করেছি"); true }
+            t.contains("চেঞ্জ করো") || t.contains("পরের গান") || t.contains("next") -> { acc?.controlMedia("next"); speakOut("পরেরটা দিচ্ছি"); true }
+            t.contains("প্রথম ভিডিও") || t.contains("গানটা চালাও") || t == "চালু করো" -> {
+                if (acc?.clickByText("PLAY_FIRST_VIDEO") == false) acc.controlMedia("play")
+                speakOut("চালাচ্ছি"); true
             }
-
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
-                connectTimeout = 15000
-                readTimeout = 20000
-                doOutput = true
-                outputStream.write(bodyJson.toString().toByteArray())
-            }
-
-            if (conn.responseCode >= 400) {
-                mainHandler.post { speakOut("লাইভ তথ্য আনতে সমস্যা হয়েছে, আপনার এপিআই কী বা ইন্টারনেট দেখুন।") }
-                return
-            }
-
-            val resp = conn.inputStream.bufferedReader().readText()
-            val parts = JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
-                .getJSONObject("content").getJSONArray("parts")
-
-            val fullText = StringBuilder()
-            for (i in 0 until parts.length()) {
-                val p = parts.getJSONObject(i)
-                if (p.has("text")) fullText.append(p.getString("text"))
-            }
-
-            val answer = fullText.toString().replace("*", "").trim().ifEmpty { "দুঃখিত, এই তথ্যটি এখন পাওয়া যায়নি।" }
-            chatHistory.add(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", answer))))
-
-            mainHandler.post {
-                showAnswerPopup(answer)
-                speakOut(answer)
-            }
-        } catch (e: Exception) {
-            mainHandler.post { speakOut("উত্তর আনতে সমস্যা হয়েছে, দয়া করে ইন্টারনেট সংযোগ দেখুন।") }
-        }
-    }
-
-    private fun handleOfflineCommands(text: String, acc: SimiAccessibilityService?, noKeyWarning: Boolean = false, apiError: String? = null) {
-        val t = text.lowercase()
-        when {
-            t.contains("নিচে") || t.contains("scroll down") -> { acc?.scrollScreen("down"); speakOut("নিচে স্ক্রল করছি।") }
-            t.contains("উপরে") || t.contains("scroll up") -> { acc?.scrollScreen("up"); speakOut("উপরে স্ক্রল করছি।") }
-            t.contains("ভলিউম বাড়াও") || t.contains("আওয়াজ বাড়াও") || t.contains("volume up") -> { acc?.controlMedia("volume_up"); speakOut("সাউন্ড বাড়াচ্ছি।") }
-            t.contains("ভলিউম কমাও") || t.contains("আওয়াজ কমাও") || t.contains("volume down") -> { acc?.controlMedia("volume_down"); speakOut("সাউন্ড কমাচ্ছি।") }
-            t.contains("বন্ধ") || t.contains("থামাও") || t.contains("pause") || t.contains("stop") -> { acc?.controlMedia("pause"); speakOut("বন্ধ করেছি।") }
-            t.contains("চেঞ্জ") || t.contains("পরের") || t.contains("next") -> { acc?.controlMedia("next"); speakOut("পরেরটি চালাচ্ছি।") }
-            t.contains("ব্যাক") || t.contains("পেছনে") || t.contains("back") -> { acc?.doGlobal("back"); speakOut("পেছনে যাচ্ছি।") }
-            t.contains("হোম") || t.contains("home") -> { acc?.doGlobal("home"); speakOut("হোম স্ক্রিনে যাচ্ছি।") }
-            t.contains("নোটিফিকেশন") || t.contains("notification") -> { acc?.doGlobal("notifications"); speakOut("নোটিফিকেশন খুলছি।") }
-            t.contains("খোলো") || t.contains("খুলো") || t.contains("ওপেন") || t.contains("open") -> {
+            t.contains("ব্যাক করো") || t == "ব্যাক" || t == "back" -> { acc?.doGlobal("back"); speakOut("হয়েছে"); true }
+            t.contains("হোম স্ক্রিন") || t == "হোম" || t == "home" -> { acc?.doGlobal("home"); speakOut("হোমে যাচ্ছি"); true }
+            t.contains("নোটিফিকেশন") -> { acc?.doGlobal("notifications"); speakOut("খুলছি"); true }
+            Regex("^(open|খোলো|খুলো)\\b|\\b(খোলো|খুলো|ওপেন করো)$").containsMatchIn(t) -> {
                 val ok = acc?.openApp(text) ?: false
-                speakOut(if (ok) "অ্যাপটি খুলছি।" else "এই নামের অ্যাপটি খুঁজে পাইনি।")
+                if (ok) { speakOut("খুলছি"); true } else false
             }
-            noKeyWarning -> speakOut("খবর ও যেকোনো প্রশ্নের সঠিক উত্তর পেতে অ্যাপে গিয়ে আপনার ফ্রি Gemini API Key সেভ করুন।")
-            apiError != null -> speakOut("এপিআই কী বা ইন্টারনেটে সমস্যা হচ্ছে, দয়া করে সেটিংস দেখুন।")
-            else -> scheduleNextListenIfAuto()
+            else -> false
         }
     }
 
@@ -463,7 +525,7 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
 
     private fun speakOut(msg: String) {
         val clean = msg.trim()
-        if (clean.isEmpty()) { scheduleNextListenIfAuto(); return }
+        if (clean.isEmpty()) { scheduleNextListenIfAuto(150L); return }
         val lang = when {
             Regex("[\\u0600-\\u06FF]").containsMatchIn(clean) -> "ar-SA"
             Regex("[\\u0980-\\u09FF]").containsMatchIn(clean) -> "bn-BD"
@@ -487,7 +549,6 @@ class SimiFloatingService : Service(), TextToSpeech.OnInitListener {
         speechRecognizer?.destroy()
         tts?.shutdown()
         try { if (::bubbleView.isInitialized) windowManager.removeView(bubbleView) } catch (_: Exception) {}
-        try { if (::answerCard.isInitialized) windowManager.removeView(answerCard) } catch (_: Exception) {}
         super.onDestroy()
     }
 }
